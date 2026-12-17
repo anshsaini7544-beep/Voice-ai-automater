@@ -1,0 +1,6 @@
+{
+  "name": "VoiceAgent Studio",
+  "description": "Personal voice control and screen automation agent for Bluetooth earbuds and Google AI Studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_obsidian">#FF0A0A10</color>
+    <color name="surface_card">#FF13131E</color>
+    <color name="surface_elevated">#FF1A1A28</color>
+    <color name="surface_recessed">#FF0E0E17</color>
+    <color name="surface_stroke">#FF262A3E</color>
+
+    <color name="accent_cyan">#FF00FFFF</color>
+    <color name="accent_cyan_muted">#FF00B8B8</color>
+    <color name="accent_cyan_tint">#1A00FFFF</color>
+
+    <color name="text_primary">#FFF4F7FF</color>
+    <color name="text_secondary">#FF949CB8</color>
+    <color name="text_dark_on_cyan">#FF0A0A10</color>
+
+    <color name="status_active">#FF00FF9D</color>
+    <color name="status_warning">#FFFFB800</color>
+    <color name="status_inactive">#FFFF4D6D</color>
+
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VoiceAgent Studio</string>
+    <string name="eyebrow_label">VOICE AGENT // REALME 6 + BUDS SCO</string>
+    <string name="dashboard_title">VoiceAgent Studio</string>
+    <string name="dashboard_subtitle">Hands-free Bluetooth earbud voice control and Chrome AI Studio automation</string>
+
+    <string name="card_control_title">Voice Control Engine</string>
+    <string name="btn_start_listening">Start Voice Listener</string>
+    <string name="btn_stop_listening">Stop Voice Listener</string>
+    <string name="switch_prefer_bluetooth_sco">Force Bluetooth Earbuds Mic (SCO)</string>
+    <string name="switch_auto_click_run">Auto-Click Run in AI Studio</string>
+
+    <string name="card_telemetry_title">System Telemetry</string>
+    <string name="label_service_status">Voice Foreground Service</string>
+    <string name="label_bluetooth_status">Bluetooth Earbuds Mic</string>
+    <string name="label_accessibility_status">Accessibility Automation</string>
+
+    <string name="status_running">ACTIVE</string>
+    <string name="status_stopped">STANDBY</string>
+    <string name="status_bt_sco_active">SCO ACTIVE</string>
+    <string name="status_bt_connected">BUDS READY</string>
+    <string name="status_bt_disconnected">PHONE MIC</string>
+    <string name="status_a11y_enabled">ENABLED</string>
+    <string name="status_a11y_disabled">DISABLED</string>
+
+    <string name="card_command_title">Last Recognized Command</string>
+    <string name="placeholder_last_command">Say: "Open Chrome and AI Studio explain black holes"</string>
+    <string name="label_parsed_intent">PARSED INTENT: %1$s</string>
+    <string name="intent_idle">IDLE</string>
+
+    <string name="card_automation_title">Test Automation &amp; Setup</string>
+    <string name="hint_test_prompt">Enter prompt to test Chrome AI Studio automation…</string>
+    <string name="default_test_prompt">Summarize the top 3 breakthroughs in solid-state batteries.</string>
+    <string name="btn_test_automation">Test AI Studio Automation</string>
+    <string name="btn_grant_permissions">Permissions</string>
+    <string name="btn_accessibility_settings">Accessibility</string>
+    <string name="btn_battery_settings">Battery Opt.</string>
+
+    <string name="realme_optimization_tip">Realme UI Tip: Lock this app in Recents and set Battery Usage to Allow Background Activity so Bluetooth SCO stays alive when the screen locks.</string>
+
+    <string name="accessibility_service_label">VoiceAgent AI Studio Automator</string>
+    <string name="accessibility_service_summary">Automates prompt input and Run button clicks inside Google AI Studio on Chrome</string>
+    <string name="accessibility_service_description">Monitors Chrome when opened by VoiceAgent Studio to locate the Google AI Studio prompt box, paste your voice-dictated prompt, and tap the Run button hands-free.</string>
+
+    <string name="notification_channel_name">Voice Agent Listener</string>
+    <string name="notification_channel_description">Keeps Bluetooth earbud voice listening active in the background</string>
+    <string name="notification_title">VoiceAgent Studio Active</string>
+    <string name="notification_text_listening">Listening via Bluetooth earbuds… Say "Open Chrome and AI Studio …"</string>
+    <string name="notification_text_sco_connecting">Connecting Bluetooth SCO microphone…</string>
+    <string name="notification_action_stop">Stop</string>
+
+    <string name="cd_mic_icon">Voice control status icon</string>
+    <string name="cd_bluetooth_icon">Bluetooth microphone status icon</string>
+    <string name="cd_accessibility_icon">Accessibility automation status icon</string>
+    <string name="cd_command_icon">Last voice command icon</string>
+
+    <string name="msg_permissions_granted">All required microphone and Bluetooth permissions granted.</string>
+    <string name="msg_permissions_missing">Microphone or Bluetooth Connect permission is required to listen via earbuds.</string>
+    <string name="msg_accessibility_required">Enable VoiceAgent AI Studio Automator in Accessibility Settings to auto-type prompts.</string>
+    <string name="msg_chrome_launch_failed">Unable to open Google Chrome. Please ensure Chrome is installed.</string>
+    <string name="msg_empty_prompt">Please enter a prompt before testing automation.</string>
+</resources>
