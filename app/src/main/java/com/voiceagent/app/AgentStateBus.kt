@@ -9,38 +9,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class BluetoothMicState {
-    DISCONNECTED,
-    CONNECTED_READY,
-    SCO_CONNECTING,
-    SCO_ACTIVE
-}
-
-data class PendingAutomationTask(
-    val prompt: String,
-    val autoClickRun: Boolean,
-    val createdAtMs: Long = System.currentTimeMillis()
-)
-
 data class AgentUiState(
     val isServiceRunning: Boolean = false,
     val bluetoothMicState: BluetoothMicState = BluetoothMicState.DISCONNECTED,
     val isAccessibilityEnabled: Boolean = false,
+    val selectedLanguage: VoiceLanguage = VoiceLanguage.ENGLISH_IN,
+    val networkMode: NetworkMode = NetworkMode.ONLINE,
+    val preferOffline: Boolean = false,
     val preferBluetoothSco: Boolean = true,
     val autoClickRun: Boolean = true,
     val lastRawCommand: String = "",
-    val lastParsedIntent: String = "IDLE",
+    val queueStatus: String = "IDLE",
     val lastErrorMessage: String? = null
 )
 
 object AgentStateBus {
-    private const val TASK_TTL_MS = 35_000L
-
     private val _uiState = MutableStateFlow(AgentUiState())
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
-
-    @Volatile
-    private var pendingTask: PendingAutomationTask? = null
 
     fun setServiceRunning(running: Boolean) {
         _uiState.update { it.copy(isServiceRunning = running, lastErrorMessage = null) }
@@ -54,6 +39,18 @@ object AgentStateBus {
         _uiState.update { it.copy(isAccessibilityEnabled = enabled) }
     }
 
+    fun setSelectedLanguage(language: VoiceLanguage) {
+        _uiState.update { it.copy(selectedLanguage = language) }
+    }
+
+    fun setNetworkMode(mode: NetworkMode) {
+        _uiState.update { it.copy(networkMode = mode) }
+    }
+
+    fun setPreferOffline(preferOffline: Boolean) {
+        _uiState.update { it.copy(preferOffline = preferOffline) }
+    }
+
     fun setPreferBluetoothSco(prefer: Boolean) {
         _uiState.update { it.copy(preferBluetoothSco = prefer) }
     }
@@ -62,43 +59,26 @@ object AgentStateBus {
         _uiState.update { it.copy(autoClickRun = autoClick) }
     }
 
-    fun recordCommand(rawCommand: String, parsedIntent: String) {
+    fun recordCommand(rawCommand: String, queueStatus: String) {
         _uiState.update {
             it.copy(
                 lastRawCommand = rawCommand,
-                lastParsedIntent = parsedIntent,
+                queueStatus = queueStatus,
                 lastErrorMessage = null
             )
         }
+    }
+
+    fun updateQueueStatus(status: String) {
+        _uiState.update { it.copy(queueStatus = status) }
     }
 
     fun recordError(message: String) {
         _uiState.update { it.copy(lastErrorMessage = message) }
     }
 
-    fun enqueueAutomationTask(prompt: String, autoClickRun: Boolean) {
-        val cleanPrompt = prompt.trim()
-        if (cleanPrompt.isNotEmpty()) {
-            pendingTask = PendingAutomationTask(
-                prompt = cleanPrompt,
-                autoClickRun = autoClickRun,
-                createdAtMs = System.currentTimeMillis()
-            )
-        }
-    }
-
-    fun peekValidPendingTask(): PendingAutomationTask? {
-        val task = pendingTask ?: return null
-        val age = System.currentTimeMillis() - task.createdAtMs
-        if (age > TASK_TTL_MS) {
-            pendingTask = null
-            return null
-        }
-        return task
-    }
-
-    fun clearPendingTask() {
-        pendingTask = null
+    fun clearError() {
+        _uiState.update { it.copy(lastErrorMessage = null) }
     }
 
     fun isAccessibilityServiceEnabled(context: Context?): Boolean {

@@ -23,13 +23,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.R
-import java.util.Locale
 
 class VoiceForegroundService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var bluetoothScoManager: BluetoothScoManager? = null
+    private var networkStatusMonitor: NetworkStatusMonitor? = null
 
     @Volatile
     private var isServiceActive = false
@@ -39,6 +39,9 @@ class VoiceForegroundService : Service() {
 
     @Volatile
     private var isStopping = false
+
+    @Volatile
+    private var forceOfflineFallbackNextCycle = false
 
     private var consecutiveErrorCount = 0
 
@@ -51,18 +54,40 @@ class VoiceForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+
         bluetoothScoManager = BluetoothScoManager(this) { micState ->
             AgentStateBus.setBluetoothMicState(micState)
             if (isServiceActive) {
-                updateNotificationForState(micState)
+                updateNotification()
             }
         }.also { it.register() }
+
+        networkStatusMonitor = NetworkStatusMonitor(this) { networkMode ->
+            AgentStateBus.setNetworkMode(networkMode)
+            if (networkMode == NetworkMode.ONLINE) {
+                forceOfflineFallbackNextCycle = false
+            }
+            if (isServiceActive) {
+                updateNotification()
+            }
+        }.also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_LISTENING) {
-            stopServiceGracefully()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP_LISTENING -> {
+                stopServiceGracefully()
+                return START_NOT_STICKY
+            }
+
+            ACTION_REFRESH_CONFIG -> {
+                if (isServiceActive && !isStopping) {
+                    applyScoPreference()
+                    updateNotification()
+                    restartListeningImmediately()
+                }
+                return START_STICKY
+            }
         }
 
         if (!hasRecordAudioPermission()) {
@@ -80,12 +105,9 @@ class VoiceForegroundService : Service() {
         isServiceActive = true
         isStopping = false
         AgentStateBus.setServiceRunning(true)
-
-        if (AgentStateBus.uiState.value.preferBluetoothSco) {
-            bluetoothScoManager?.startScoRouting()
-        } else {
-            bluetoothScoManager?.releaseSco()
-        }
+        networkStatusMonitor?.refreshNow()
+        applyScoPreference()
+        updateNotification()
 
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.postDelayed({ startListeningCycle() }, 350L)
@@ -106,15 +128,32 @@ class VoiceForegroundService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Error unregistering BluetoothScoManager", e)
         }
+        try {
+            networkStatusMonitor?.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error stopping NetworkStatusMonitor", e)
+        }
         AgentStateBus.setServiceRunning(false)
         super.onDestroy()
     }
 
+    private fun applyScoPreference() {
+        if (AgentStateBus.uiState.value.preferBluetoothSco) {
+            bluetoothScoManager?.startScoRouting()
+        } else {
+            bluetoothScoManager?.releaseSco()
+        }
+    }
+
+    private fun restartListeningImmediately() {
+        mainHandler.removeCallbacks(restartRunnable)
+        destroySpeechRecognizer()
+        mainHandler.postDelayed(restartRunnable, 250L)
+    }
+
     private fun promoteToForeground(): Boolean {
         return try {
-            val notification = buildNotification(
-                contentText = getString(R.string.notification_text_listening)
-            )
+            val notification = buildNotification()
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
@@ -138,15 +177,13 @@ class VoiceForegroundService : Service() {
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             Log.e(TAG, "SpeechRecognizer is unavailable on this device")
-            AgentStateBus.recordError("Speech recognition service unavailable on device.")
+            AgentStateBus.recordError("Speech recognition service is unavailable on this device.")
             stopServiceGracefully()
             return
         }
 
         try {
-            if (AgentStateBus.uiState.value.preferBluetoothSco) {
-                bluetoothScoManager?.startScoRouting()
-            }
+            applyScoPreference()
 
             if (speechRecognizer == null) {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext).apply {
@@ -154,12 +191,20 @@ class VoiceForegroundService : Service() {
                 }
             }
 
+            val uiState = AgentStateBus.uiState.value
+            val localeTag = uiState.selectedLanguage.localeTag
+            val useOfflineMode = uiState.preferOffline ||
+                uiState.networkMode == NetworkMode.OFFLINE ||
+                forceOfflineFallbackNextCycle
+
             val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOfflineMode)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
@@ -199,20 +244,33 @@ class VoiceForegroundService : Service() {
                 val delayMs = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 350L
+
+                    SpeechRecognizer.ERROR_NETWORK,
+                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                    SpeechRecognizer.ERROR_SERVER -> {
+                        // Seamlessly switch to offline speech recognition fallback
+                        forceOfflineFallbackNextCycle = true
+                        destroySpeechRecognizer()
+                        600L
+                    }
+
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                         destroySpeechRecognizer()
                         900L
                     }
+
                     SpeechRecognizer.ERROR_AUDIO,
                     SpeechRecognizer.ERROR_CLIENT -> {
                         destroySpeechRecognizer()
                         1200L
                     }
+
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         AgentStateBus.recordError(getString(R.string.msg_permissions_missing))
                         stopServiceGracefully()
                         return
                     }
+
                     else -> (700L * consecutiveErrorCount.coerceAtMost(5))
                 }
 
@@ -227,29 +285,42 @@ class VoiceForegroundService : Service() {
 
                 var restartDelayMs = 450L
                 if (topTranscript.isNotEmpty()) {
-                    val parsed = CommandParser.parse(topTranscript)
-                    AgentStateBus.recordCommand(
-                        rawCommand = topTranscript,
-                        parsedIntent = CommandParser.intentLabel(parsed)
-                    )
+                    val autoClickRun = AgentStateBus.uiState.value.autoClickRun
+                    val parsed = CommandParser.parse(topTranscript, autoClickRun)
 
                     when (parsed) {
-                        is ParsedCommand.OpenAiStudio -> {
-                            val launched = ChromeLauncher.launchAiStudioInChrome(
-                                context = applicationContext,
-                                prompt = parsed.prompt,
-                                autoClickRun = AgentStateBus.uiState.value.autoClickRun
+                        is ParsedCommand.ExecuteQueue -> {
+                            AgentStateBus.recordCommand(
+                                rawCommand = parsed.rawCommand,
+                                queueStatus = parsed.intentSummary
                             )
-                            if (!launched) {
-                                AgentStateBus.recordError(getString(R.string.msg_chrome_launch_failed))
+                            AutomationQueueManager.enqueue(
+                                sourceCommand = parsed.rawCommand,
+                                steps = parsed.steps
+                            )
+                            val opensExternalApp = parsed.steps.any {
+                                it is AutomationStep.OpenApp || it is AutomationStep.OpenUrlInChrome
                             }
-                            restartDelayMs = 2400L
+                            if (opensExternalApp) {
+                                restartDelayMs = 2400L
+                            }
                         }
+
                         is ParsedCommand.StopListening -> {
+                            AgentStateBus.recordCommand(
+                                rawCommand = parsed.rawCommand,
+                                queueStatus = "STOP_LISTENING"
+                            )
                             stopServiceGracefully()
                             return
                         }
-                        is ParsedCommand.Unknown -> Unit
+
+                        is ParsedCommand.Unknown -> {
+                            AgentStateBus.recordCommand(
+                                rawCommand = parsed.rawCommand,
+                                queueStatus = "UNRECOGNIZED"
+                            )
+                        }
                     }
                 }
 
@@ -313,20 +384,30 @@ class VoiceForegroundService : Service() {
         }
     }
 
-    private fun updateNotificationForState(micState: BluetoothMicState) {
+    private fun updateNotification() {
         try {
-            val text = when (micState) {
-                BluetoothMicState.SCO_CONNECTING -> getString(R.string.notification_text_sco_connecting)
-                else -> getString(R.string.notification_text_listening)
-            }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            manager?.notify(NOTIFICATION_ID, buildNotification(text))
+            manager?.notify(NOTIFICATION_ID, buildNotification())
         } catch (e: Exception) {
             Log.w(TAG, "Unable to update notification", e)
         }
     }
 
-    private fun buildNotification(contentText: String): Notification {
+    private fun buildNotification(): Notification {
+        val state = AgentStateBus.uiState.value
+        val langLabel = state.selectedLanguage.shortCode
+        val netLabel = if (state.preferOffline || state.networkMode == NetworkMode.OFFLINE) {
+            "OFFLINE"
+        } else {
+            "ONLINE"
+        }
+        val micLabel = when (state.bluetoothMicState) {
+            BluetoothMicState.SCO_ACTIVE,
+            BluetoothMicState.SCO_CONNECTING -> "Bluetooth SCO"
+            BluetoothMicState.CONNECTED_READY -> "Bluetooth Ready"
+            BluetoothMicState.DISCONNECTED -> "Phone Mic"
+        }
+
         val openDashboardIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -347,6 +428,13 @@ class VoiceForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val contentText = getString(
+            R.string.notification_text_listening,
+            langLabel,
+            netLabel,
+            micLabel
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle(getString(R.string.notification_title))
@@ -365,5 +453,6 @@ class VoiceForegroundService : Service() {
         private const val NOTIFICATION_ID = 4102
         const val ACTION_START_LISTENING = "com.voiceagent.app.ACTION_START_LISTENING"
         const val ACTION_STOP_LISTENING = "com.voiceagent.app.ACTION_STOP_LISTENING"
+        const val ACTION_REFRESH_CONFIG = "com.voiceagent.app.ACTION_REFRESH_CONFIG"
     }
 }

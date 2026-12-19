@@ -24,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.launch
 
@@ -31,6 +32,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rootScrollView: NestedScrollView
     private lateinit var tvHeroStatePill: TextView
+    private lateinit var toggleLanguageGroup: MaterialButtonToggleGroup
+    private lateinit var btnLangEnglish: MaterialButton
+    private lateinit var btnLangHindi: MaterialButton
+    private lateinit var switchPreferOffline: SwitchMaterial
     private lateinit var switchPreferBluetoothSco: SwitchMaterial
     private lateinit var switchAutoClickRun: SwitchMaterial
     private lateinit var btnToggleVoiceService: MaterialButton
@@ -39,18 +44,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvServiceStatus: TextView
     private lateinit var dotBluetoothStatus: View
     private lateinit var tvBluetoothStatus: TextView
+    private lateinit var dotLanguageStatus: View
+    private lateinit var tvLanguageStatus: TextView
+    private lateinit var dotNetworkStatus: View
+    private lateinit var tvNetworkStatus: TextView
     private lateinit var dotAccessibilityStatus: View
     private lateinit var tvAccessibilityStatus: TextView
 
     private lateinit var tvLastCommand: TextView
     private lateinit var tvParsedIntent: TextView
     private lateinit var etTestPrompt: EditText
-    private lateinit var btnTestAutomation: MaterialButton
+    private lateinit var btnTestAiStudio: MaterialButton
+    private lateinit var btnTestYouTube: MaterialButton
     private lateinit var btnGrantPermissions: MaterialButton
     private lateinit var btnOpenAccessibility: MaterialButton
     private lateinit var btnBatterySettings: MaterialButton
 
     private var bluetoothProbe: BluetoothScoManager? = null
+    private var networkMonitor: NetworkStatusMonitor? = null
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -87,6 +98,10 @@ class MainActivity : AppCompatActivity() {
                 AgentStateBus.setBluetoothMicState(state)
             }
         }
+
+        networkMonitor = NetworkStatusMonitor(this) { mode ->
+            AgentStateBus.setNetworkMode(mode)
+        }.also { it.start() }
     }
 
     override fun onResume() {
@@ -94,9 +109,12 @@ class MainActivity : AppCompatActivity() {
         val a11yEnabled = AgentStateBus.isAccessibilityServiceEnabled(this)
         AgentStateBus.setAccessibilityEnabled(a11yEnabled)
         bluetoothProbe?.refreshState()
+        networkMonitor?.refreshNow()
     }
 
     override fun onDestroy() {
+        networkMonitor?.stop()
+        networkMonitor = null
         bluetoothProbe = null
         super.onDestroy()
     }
@@ -104,6 +122,10 @@ class MainActivity : AppCompatActivity() {
     private fun bindViews() {
         rootScrollView = findViewById(R.id.rootScrollView)
         tvHeroStatePill = findViewById(R.id.tvHeroStatePill)
+        toggleLanguageGroup = findViewById(R.id.toggleLanguageGroup)
+        btnLangEnglish = findViewById(R.id.btnLangEnglish)
+        btnLangHindi = findViewById(R.id.btnLangHindi)
+        switchPreferOffline = findViewById(R.id.switchPreferOffline)
         switchPreferBluetoothSco = findViewById(R.id.switchPreferBluetoothSco)
         switchAutoClickRun = findViewById(R.id.switchAutoClickRun)
         btnToggleVoiceService = findViewById(R.id.btnToggleVoiceService)
@@ -112,13 +134,18 @@ class MainActivity : AppCompatActivity() {
         tvServiceStatus = findViewById(R.id.tvServiceStatus)
         dotBluetoothStatus = findViewById(R.id.dotBluetoothStatus)
         tvBluetoothStatus = findViewById(R.id.tvBluetoothStatus)
+        dotLanguageStatus = findViewById(R.id.dotLanguageStatus)
+        tvLanguageStatus = findViewById(R.id.tvLanguageStatus)
+        dotNetworkStatus = findViewById(R.id.dotNetworkStatus)
+        tvNetworkStatus = findViewById(R.id.tvNetworkStatus)
         dotAccessibilityStatus = findViewById(R.id.dotAccessibilityStatus)
         tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
 
         tvLastCommand = findViewById(R.id.tvLastCommand)
         tvParsedIntent = findViewById(R.id.tvParsedIntent)
         etTestPrompt = findViewById(R.id.etTestPrompt)
-        btnTestAutomation = findViewById(R.id.btnTestAutomation)
+        btnTestAiStudio = findViewById(R.id.btnTestAiStudio)
+        btnTestYouTube = findViewById(R.id.btnTestYouTube)
         btnGrantPermissions = findViewById(R.id.btnGrantPermissions)
         btnOpenAccessibility = findViewById(R.id.btnOpenAccessibility)
         btnBatterySettings = findViewById(R.id.btnBatterySettings)
@@ -135,8 +162,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupInteractions() {
+        toggleLanguageGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            val language = when (checkedId) {
+                R.id.btnLangHindi -> VoiceLanguage.HINDI_IN
+                else -> VoiceLanguage.ENGLISH_IN
+            }
+            AgentStateBus.setSelectedLanguage(language)
+            notifyRunningServiceConfigChanged()
+        }
+
+        switchPreferOffline.setOnCheckedChangeListener { _, isChecked ->
+            AgentStateBus.setPreferOffline(isChecked)
+            notifyRunningServiceConfigChanged()
+        }
+
         switchPreferBluetoothSco.setOnCheckedChangeListener { _, isChecked ->
             AgentStateBus.setPreferBluetoothSco(isChecked)
+            notifyRunningServiceConfigChanged()
         }
 
         switchAutoClickRun.setOnCheckedChangeListener { _, isChecked ->
@@ -151,8 +194,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnTestAutomation.setOnClickListener {
-            runAutomationTest()
+        btnTestAiStudio.setOnClickListener {
+            runAiStudioTest()
+        }
+
+        btnTestYouTube.setOnClickListener {
+            runYouTubeTest()
         }
 
         btnGrantPermissions.setOnClickListener {
@@ -165,6 +212,17 @@ class MainActivity : AppCompatActivity() {
 
         btnBatterySettings.setOnClickListener {
             openBatteryOptimizationSettings()
+        }
+    }
+
+    private fun notifyRunningServiceConfigChanged() {
+        if (!AgentStateBus.uiState.value.isServiceRunning) return
+        try {
+            val intent = Intent(this, VoiceForegroundService::class.java).apply {
+                action = VoiceForegroundService.ACTION_REFRESH_CONFIG
+            }
+            startService(intent)
+        } catch (_: Exception) {
         }
     }
 
@@ -183,7 +241,10 @@ class MainActivity : AppCompatActivity() {
         val colorWarning = ContextCompat.getColor(this, R.color.status_warning)
         val colorInactive = ContextCompat.getColor(this, R.color.status_inactive)
         val colorCyan = ContextCompat.getColor(this, R.color.accent_cyan)
+        val colorCyanTint = ContextCompat.getColor(this, R.color.accent_cyan_tint)
         val colorDark = ContextCompat.getColor(this, R.color.text_dark_on_cyan)
+        val colorPrimaryText = ContextCompat.getColor(this, R.color.text_primary)
+        val colorTransparent = ContextCompat.getColor(this, android.R.color.transparent)
 
         if (state.isServiceRunning) {
             tvHeroStatePill.text = getString(R.string.status_running)
@@ -193,7 +254,7 @@ class MainActivity : AppCompatActivity() {
             tintDot(dotServiceStatus, colorActive)
             btnToggleVoiceService.text = getString(R.string.btn_stop_listening)
             btnToggleVoiceService.setBackgroundColor(colorInactive)
-            btnToggleVoiceService.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            btnToggleVoiceService.setTextColor(colorPrimaryText)
         } else {
             tvHeroStatePill.text = getString(R.string.status_stopped)
             tvHeroStatePill.setTextColor(colorCyan)
@@ -207,25 +268,46 @@ class MainActivity : AppCompatActivity() {
 
         when (state.bluetoothMicState) {
             BluetoothMicState.SCO_ACTIVE -> {
-                tvBluetoothStatus.text = getString(R.string.status_bt_sco_active)
+                tvBluetoothStatus.text = getString(R.string.status_mic_bt_sco)
                 tvBluetoothStatus.setTextColor(colorActive)
                 tintDot(dotBluetoothStatus, colorActive)
             }
-            BluetoothMicState.SCO_CONNECTING -> {
-                tvBluetoothStatus.text = getString(R.string.status_bt_connected)
-                tvBluetoothStatus.setTextColor(colorCyan)
-                tintDot(dotBluetoothStatus, colorCyan)
-            }
+            BluetoothMicState.SCO_CONNECTING,
             BluetoothMicState.CONNECTED_READY -> {
-                tvBluetoothStatus.text = getString(R.string.status_bt_connected)
+                tvBluetoothStatus.text = getString(R.string.status_mic_bt_ready)
                 tvBluetoothStatus.setTextColor(colorCyan)
                 tintDot(dotBluetoothStatus, colorCyan)
             }
             BluetoothMicState.DISCONNECTED -> {
-                tvBluetoothStatus.text = getString(R.string.status_bt_disconnected)
+                tvBluetoothStatus.text = getString(R.string.status_mic_phone)
                 tvBluetoothStatus.setTextColor(colorWarning)
                 tintDot(dotBluetoothStatus, colorWarning)
             }
+        }
+
+        if (state.selectedLanguage == VoiceLanguage.HINDI_IN) {
+            tvLanguageStatus.text = getString(R.string.status_lang_hi)
+            btnLangHindi.setBackgroundColor(colorCyanTint)
+            btnLangHindi.setTextColor(colorCyan)
+            btnLangEnglish.setBackgroundColor(colorTransparent)
+            btnLangEnglish.setTextColor(colorPrimaryText)
+        } else {
+            tvLanguageStatus.text = getString(R.string.status_lang_en)
+            btnLangEnglish.setBackgroundColor(colorCyanTint)
+            btnLangEnglish.setTextColor(colorCyan)
+            btnLangHindi.setBackgroundColor(colorTransparent)
+            btnLangHindi.setTextColor(colorPrimaryText)
+        }
+        tintDot(dotLanguageStatus, colorCyan)
+
+        if (state.networkMode == NetworkMode.ONLINE && !state.preferOffline) {
+            tvNetworkStatus.text = getString(R.string.status_net_online)
+            tvNetworkStatus.setTextColor(colorActive)
+            tintDot(dotNetworkStatus, colorActive)
+        } else {
+            tvNetworkStatus.text = getString(R.string.status_net_offline)
+            tvNetworkStatus.setTextColor(colorWarning)
+            tintDot(dotNetworkStatus, colorWarning)
         }
 
         if (state.isAccessibilityEnabled) {
@@ -243,11 +325,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             state.lastRawCommand
         }
-        tvParsedIntent.text = getString(R.string.label_parsed_intent, state.lastParsedIntent)
+        tvParsedIntent.text = getString(R.string.label_parsed_intent, state.queueStatus)
 
         state.lastErrorMessage?.let { error ->
             if (error.isNotBlank()) {
                 showToast(error)
+                AgentStateBus.clearError()
             }
         }
     }
@@ -285,32 +368,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun runAutomationTest() {
-        val promptText = etTestPrompt.text?.toString()?.trim().orEmpty()
-        if (promptText.isEmpty()) {
+    private fun runAiStudioTest() {
+        val inputText = etTestPrompt.text?.toString()?.trim().orEmpty()
+        if (inputText.isEmpty()) {
             showToast(getString(R.string.msg_empty_prompt))
             return
         }
+        if (!ensureAccessibilityEnabled()) return
 
+        val parsed = CommandParser.parse(inputText, switchAutoClickRun.isChecked)
+        val steps = if (parsed is ParsedCommand.ExecuteQueue) {
+            parsed.steps
+        } else {
+            listOf(
+                AutomationStep.OpenUrlInChrome(AppLauncherHelper.AI_STUDIO_URL),
+                AutomationStep.WaitForPageLoad(2200L),
+                AutomationStep.InsertAiStudioPrompt(inputText)
+            ) + if (switchAutoClickRun.isChecked) listOf(AutomationStep.ClickAiStudioRun) else emptyList()
+        }
+
+        val summary = CommandParser.summarizeSteps(steps)
+        AgentStateBus.recordCommand(rawCommand = "TEST: $inputText", queueStatus = summary)
+        AutomationQueueManager.enqueue(sourceCommand = inputText, steps = steps)
+    }
+
+    private fun runYouTubeTest() {
+        if (!ensureAccessibilityEnabled()) return
+        val commandText = "Open YouTube and play the first video"
+        val parsed = CommandParser.parse(commandText, switchAutoClickRun.isChecked)
+        if (parsed is ParsedCommand.ExecuteQueue) {
+            AgentStateBus.recordCommand(rawCommand = "TEST: $commandText", queueStatus = parsed.intentSummary)
+            AutomationQueueManager.enqueue(sourceCommand = commandText, steps = parsed.steps)
+        }
+    }
+
+    private fun ensureAccessibilityEnabled(): Boolean {
         if (!AgentStateBus.isAccessibilityServiceEnabled(this)) {
             showToast(getString(R.string.msg_accessibility_required))
             openAccessibilitySettings()
-            return
+            return false
         }
-
-        AgentStateBus.recordCommand(
-            rawCommand = "TEST: Open Chrome and AI Studio $promptText",
-            parsedIntent = "OPEN_AI_STUDIO -> \"${promptText.take(48)}\""
-        )
-
-        val launched = ChromeLauncher.launchAiStudioInChrome(
-            context = this,
-            prompt = promptText,
-            autoClickRun = switchAutoClickRun.isChecked
-        )
-        if (!launched) {
-            showToast(getString(R.string.msg_chrome_launch_failed))
-        }
+        return true
     }
 
     private fun requestRequiredPermissions() {
